@@ -1,0 +1,140 @@
+recipe_version: "2"
+# Qwen3.8-Flash-Next-Uncensored — lesj0610's abliteration of NVIDIA's FP4-Local
+# quant, single DGX Spark node.
+#
+# The weights ARE NVIDIA's: all 21 shards are byte-identical. config.json carries
+# an abliteration_config block (a refusal direction, lambda 1.5) which a vLLM
+# plugin applies to layer outputs at inference time. No plugin, no abliteration,
+# and nothing fails: check for the two log lines listed under pre_exec.
+model: lesj0610/Qwen3.8-Flash-Next-FP4-Local-Abliterated
+# Passed to vLLM as well (--revision), because sparkrun runs vLLM offline.
+model_revision: 8a2952b398448ebd243ba80122a7489fd882d9dd
+runtime: vllm
+# The stock recipe's image. The card asks for upstream vLLM 0.32.1rc0+ instead;
+# this fork has the same model classes and reads FP4-Local by itself.
+container: eugr/spark-vllm-b12x:nightly-20261015
+
+min_nodes: 1
+max_nodes: 1
+
+metadata:
+  description: "Qwen3.8-Flash-Next-Uncensored FP4-Local (lesj0610) — runtime-abliterated 125B/6B-active hybrid-attention MoE VLM, 262K context, n-gram table on NVMe, MTP, single node."
+  maintainer: "felixlokananta"
+  category: general
+  model_params: 125B
+  model_dtype: nvfp4
+  quantization: nvfp4
+  quant_bits: 4
+  kv_dtype: fp8
+  # Same architecture as the stock recipe; this undercounts KV the same way.
+  num_layers: 12
+  num_kv_heads: 2
+  head_dim: 256
+  # 95.2 GiB total minus the 26.8 GiB n-gram table left on NVMe.
+  model_vram: 68.4
+
+# io_uring for the disk-backed n-gram table. See the stock README.
+executor_config:
+  security_opt:
+    - no-new-privileges
+    - seccomp=unconfined
+
+defaults:
+  port: 8000
+  host: 0.0.0.0
+  tensor_parallel: 1
+  pipeline_parallel: 1
+  gpu_memory_utilization: 0.8
+  max_model_len: 262144
+  max_num_batched_tokens: 4096
+  max_num_seqs: 8
+  block_size: 16
+  kv_cache_dtype: fp8
+  load_format: b12x
+  revision: 8a2952b398448ebd243ba80122a7489fd882d9dd  # keep equal to model_revision
+  # Distinct from the stock and DevelopingDad recipes, so results can't be mixed up.
+  served_model_name: qwen3.8-flash-next-uncensored-lesj0610
+  tool_call_parser: qwen3_xml
+  reasoning_parser: qwen3
+  limit_mm_per_prompt: '{"image":4,"video":1}'
+  # The card's refusal numbers are thinking OFF; thinking is on here.
+  default_chat_template_kwargs: '{"reasoning_effort":"medium"}'
+  speculative_config: '{"method":"mtp","num_speculative_tokens":3}'
+  compilation_config: '{"pass_config":{"fuse_act_quant":true}}'
+
+env:
+  VLLM_PLE_TABLE_MEMORY: "disk"
+  B12X_DISK_BACKEND: "io_uring"
+  CUTE_DSL_ARCH: "sm_121a"
+  SAFETENSORS_FAST_GPU: "1"
+  VLLM_WORKER_MULTIPROC_METHOD: "spawn"
+  VLLM_SSM_CONV_STATE_LAYOUT: "DS"
+  VLLM_USE_AOT_COMPILE: "1"
+  VLLM_USE_MEGA_AOT_ARTIFACT: "1"
+  VLLM_USE_V2_MODEL_RUNNER: "1"
+  B12X_POLICY_MODE: "auto"
+  VLLM_MXFP8_LM_HEAD: "1"
+  VLLM_B12X_MOE_FP4_LAYER_MAX_INPUT_SCALE: "w13"
+  VLLM_B12X_MOE_FP4_FORCE_A16: "1"
+  B12X_W4A16_A4_PREFILL: "1"
+  # Shares the stock recipe's compile cache, unlike the DevelopingDad recipe:
+  # these weights are byte-identical to NVIDIA's, so prepared weights are too.
+  XDG_CACHE_HOME: "/cache/huggingface/sparkrun-jit"
+  VLLM_CACHE_ROOT: "/cache/huggingface/sparkrun-jit/vllm"
+  TRITON_CACHE_DIR: "/cache/huggingface/sparkrun-jit/triton"
+  FLASHINFER_WORKSPACE_BASE: "/cache/huggingface/sparkrun-jit/flashinfer"
+  CUTE_DSL_CACHE_DIR: "/cache/huggingface/sparkrun-jit/cute_dsl"
+
+# Runs as root inside the container, before vLLM starts.
+#
+# 1. Plugin 0.1.0, pinned by hash. Not 0.3.x: those refuse this fork, whose
+#    version string (0.1.dev21830) sorts below their 0.32.1rc0 minimum.
+#    --no-deps, or pip would replace the image's vLLM.
+# 2. Drop 0.1.0's weight-loader patch. It wraps _prepare_weights with five
+#    arguments, b12x passes six, and startup would crash. b12x reads FP4-Local
+#    natively, so nothing is lost. The grep stops the launch if it is still there.
+#
+# The log must then show both of these (the MTP count may differ):
+#   Abliteration on AbliteratedQwen4ExpForConditionalGeneration: lambda 1.5, 98 residual writes in 48 layers
+#   Abliteration on AbliteratedQwen4ExpMTP: lambda 1.5, 5 residual writes in 1 layers
+pre_exec:
+  - >-
+    python3 -m pip install --no-deps --no-cache-dir --break-system-packages
+    "https://files.pythonhosted.org/packages/aa/b6/28aab3ce529ea753d2b97faf710746a41a87964e89f6cd1340a440e2a651/fp4local_abliterated-0.1.0-py3-none-any.whl#sha256=9937a2d5b448fec6aa80e4af8f3c7d4a27bd3356b1f685dea5b810e281d0a3e6"
+  - >-
+    F="$(python3 -c "import importlib.util as u; print(u.find_spec('fp4local_abliterated').origin)")"
+    && sed -i '/patch_default_loader/d' "$F"
+    && ! grep -q patch_default_loader "$F"
+
+command: |
+  vllm serve {model} \
+      --revision {revision} \
+      --served-model-name {served_model_name} \
+      --host {host} \
+      --port {port} \
+      --tensor-parallel-size {tensor_parallel} \
+      --pipeline-parallel-size {pipeline_parallel} \
+      --gpu-memory-utilization {gpu_memory_utilization} \
+      --max-model-len {max_model_len} \
+      --max-num-batched-tokens {max_num_batched_tokens} \
+      --max-num-seqs {max_num_seqs} \
+      --block-size {block_size} \
+      --dtype bfloat16 \
+      --kv-cache-dtype {kv_cache_dtype} \
+      --quantization modelopt_mixed \
+      --load-format {load_format} \
+      --mamba-cache-mode align \
+      --gdn-decode-kernel b12x \
+      --linear-backend b12x \
+      --moe-backend b12x \
+      --no-enable-flashinfer-autotune \
+      --mm-encoder-tp-mode data \
+      --limit-mm-per-prompt '{limit_mm_per_prompt}' \
+      --speculative-config '{speculative_config}' \
+      --compilation-config '{compilation_config}' \
+      --default-chat-template-kwargs '{default_chat_template_kwargs}' \
+      --enable-prefix-caching \
+      --enable-chunked-prefill \
+      --enable-auto-tool-choice \
+      --tool-call-parser {tool_call_parser} \
+      --reasoning-parser {reasoning_parser}
