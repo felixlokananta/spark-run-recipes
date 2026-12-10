@@ -1,0 +1,127 @@
+recipe_version: "2"
+# Qwen3.8-Flash-Next-Uncensored — DevelopingDad's abliterated edit of NVIDIA's
+# FP4-Local quant, single DGX Spark node.
+#
+# Same checkpoint format as the stock qwen3.8-flash-next recipe: every tensor
+# keeps NVIDIA's name, dtype, shape and compressed NVFP4 scales, so the image,
+# kernels and flags below are the stock recipe's unchanged. What differs is the
+# model, a pinned revision, the served name and a separate compile cache. See
+# the README, and the stock README for why each flag is there.
+model: DevelopingDad/Qwen3.8-Flash-Next-FP4-Local-Abliterated
+# Weights final since 3f93e1c (2026-10-22); later commits touch docs only. This
+# is the head as of 2026-12-09. sparkrun serves vLLM with HF_HUB_OFFLINE=1, so
+# the command passes the same revision via --revision, or vLLM would look for
+# refs/main in the cache and not find it.
+model_revision: 8854af51b173a3f2fd7144cfdd4020c77660972b
+runtime: vllm
+# The model's own serve-spark.sh pins this image by the same digest.
+container: eugr/spark-vllm-b12x:nightly-20261015
+
+min_nodes: 1
+max_nodes: 1
+
+metadata:
+  description: "Qwen3.8-Flash-Next-Uncensored FP4-Local — abliterated 125B/6B-active hybrid-attention MoE VLM, 262K context, n-gram table on NVMe, MTP, single node."
+  maintainer: "felixlokananta"
+  category: general
+  model_params: 125B
+  model_dtype: nvfp4
+  quantization: nvfp4
+  quant_bits: 4
+  kv_dtype: fp8
+  # Same architecture as the stock recipe; this undercounts KV the same way.
+  num_layers: 12
+  num_kv_heads: 2
+  head_dim: 256
+  # 95.3 GiB total minus the 26.8 GiB n-gram table left on NVMe.
+  model_vram: 68.5
+
+# io_uring for the disk-backed n-gram table. See the stock README.
+executor_config:
+  security_opt:
+    - no-new-privileges
+    - seccomp=unconfined
+
+defaults:
+  port: 8000
+  host: 0.0.0.0
+  tensor_parallel: 1
+  pipeline_parallel: 1
+  gpu_memory_utilization: 0.8
+  max_model_len: 262144
+  max_num_batched_tokens: 4096
+  max_num_seqs: 8
+  block_size: 16
+  kv_cache_dtype: fp8
+  load_format: b12x
+  revision: 8854af51b173a3f2fd7144cfdd4020c77660972b  # keep equal to model_revision
+  # Distinct from the stock recipe's qwen3.8-flash-next so a client never lands
+  # on the abliterated weights by accident.
+  served_model_name: qwen3.8-flash-next-uncensored
+  tool_call_parser: qwen3_xml
+  reasoning_parser: qwen3
+  limit_mm_per_prompt: '{"image":4,"video":1}'
+  # The model card's refusal numbers were all measured with thinking OFF.
+  # Thinking is on here. Run tools/refusal_eval.py before trusting either.
+  default_chat_template_kwargs: '{"reasoning_effort":"medium"}'
+  speculative_config: '{"method":"mtp","num_speculative_tokens":3}'
+  compilation_config: '{"pass_config":{"fuse_act_quant":true}}'
+
+env:
+  VLLM_PLE_TABLE_MEMORY: "disk"
+  B12X_DISK_BACKEND: "io_uring"
+  CUTE_DSL_ARCH: "sm_121a"
+  SAFETENSORS_FAST_GPU: "1"
+  VLLM_WORKER_MULTIPROC_METHOD: "spawn"
+  VLLM_SSM_CONV_STATE_LAYOUT: "DS"
+  VLLM_USE_AOT_COMPILE: "1"
+  VLLM_USE_MEGA_AOT_ARTIFACT: "1"
+  VLLM_USE_V2_MODEL_RUNNER: "1"
+  B12X_POLICY_MODE: "auto"
+  VLLM_MXFP8_LM_HEAD: "1"
+  VLLM_B12X_MOE_FP4_LAYER_MAX_INPUT_SCALE: "w13"
+  VLLM_B12X_MOE_FP4_FORCE_A16: "1"
+  B12X_W4A16_A4_PREFILL: "1"
+  # A separate cache from the stock recipe's sparkrun-jit, on purpose. The b12x
+  # "weights preparation" step is what the cache cuts from ~5 min to 7 s, and
+  # nothing shows it is keyed by checkpoint content. If it is not, a shared
+  # cache could serve NVIDIA's prepared weights under this model's name. The
+  # first launch is slow again (~15.5 min); relaunches are not.
+  XDG_CACHE_HOME: "/cache/huggingface/sparkrun-jit-uncensored"
+  VLLM_CACHE_ROOT: "/cache/huggingface/sparkrun-jit-uncensored/vllm"
+  TRITON_CACHE_DIR: "/cache/huggingface/sparkrun-jit-uncensored/triton"
+  FLASHINFER_WORKSPACE_BASE: "/cache/huggingface/sparkrun-jit-uncensored/flashinfer"
+  CUTE_DSL_CACHE_DIR: "/cache/huggingface/sparkrun-jit-uncensored/cute_dsl"
+
+command: |
+  vllm serve {model} \
+      --revision {revision} \
+      --served-model-name {served_model_name} \
+      --host {host} \
+      --port {port} \
+      --tensor-parallel-size {tensor_parallel} \
+      --pipeline-parallel-size {pipeline_parallel} \
+      --gpu-memory-utilization {gpu_memory_utilization} \
+      --max-model-len {max_model_len} \
+      --max-num-batched-tokens {max_num_batched_tokens} \
+      --max-num-seqs {max_num_seqs} \
+      --block-size {block_size} \
+      --dtype bfloat16 \
+      --kv-cache-dtype {kv_cache_dtype} \
+      --quantization modelopt_mixed \
+      --load-format {load_format} \
+      --mamba-cache-mode align \
+      --gdn-decode-kernel b12x \
+      --linear-backend b12x \
+      --moe-backend b12x \
+      --no-enable-flashinfer-autotune \
+      --mm-encoder-tp-mode data \
+      --limit-mm-per-prompt '{limit_mm_per_prompt}' \
+      --speculative-config '{speculative_config}' \
+      --compilation-config '{compilation_config}' \
+      --default-chat-template-kwargs '{default_chat_template_kwargs}' \
+      --enable-prefix-caching \
+      --enable-chunked-prefill \
+      --enable-auto-tool-choice \
+      --tool-call-parser {tool_call_parser} \
+      --reasoning-parser {reasoning_parser}
