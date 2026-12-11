@@ -3,10 +3,10 @@
 [nvidia/Qwen3.8-Flash-Next-FP4-Local](https://huggingface.co/nvidia/Qwen3.8-Flash-Next-FP4-Local) —
 NVIDIA's quantization-aware-distilled FP4 build of Qwen3.8-Flash-Next. 125B parameters with ~6B
 active, plus a 51B n-gram embedding table and a 4B MTP head. Text, image and video in; text out.
-262,144-token native context. Single node.
+262,144-token native context (1M with YaRN). Single node.
 
 > **Measured on a single Spark** on 2026-11-24/25 with sparkrun 0.2.40. Figures are from this registry's
-> hardware unless attributed to someone else.
+> hardware unless attributed to someone else. The exception is the 1M recipe, which has not been run yet.
 
 ## Why not FP8
 
@@ -137,6 +137,43 @@ tokens at utilization 0.8 with 3 MTP tokens.
 If loading pushes the box into memory pressure, eugr's current recipe adds
 `PYTORCH_ALLOC_CONF: "per_process_memory_fraction:0.8"` to `env:`. It is not set here because that fix
 postdates the pinned image and has not been checked against it.
+
+## The 1M recipe
+
+> **Not run yet.** Everything in this section is worked out from the 262K measurements and Qwen's model card.
+
+```bash
+sparkrun run recipes/qwen3.8-flash-next/felixlokananta/qwen3.8-flash-next-fp4-local-1m-vllm-felixlokananta.yaml --solo
+```
+
+Same checkpoint, so nothing new to download. Serves as `qwen3.8-flash-next-1m`. Differences from the 262K recipe:
+
+| | 262K recipe | 1M recipe |
+|---|---|---|
+| `max_model_len` | 262,144 | 1,000,000 |
+| `hf_overrides` | none | YaRN, factor 4.0 |
+| `gpu_memory_utilization` | 0.8 | 0.82 |
+| `max_num_seqs` | 8 | 4 |
+| `VLLM_ALLOW_LONG_MAX_MODEL_LEN` | unset | 1 |
+
+**Don't make it your default endpoint.** vLLM's YaRN is static: the scaling applies at every prompt length,
+and Qwen warns it can hurt shorter texts. If 524,288 tokens is enough, Qwen suggests factor 2.0: copy
+`hf_overrides` from the recipe, change `factor`, and pass it with `-o`, along with `-o max_model_len=524288`.
+
+**Memory.** One 1,000,000-token window needs about 18.8 GiB of KV at 20,200 B/token. The 0.8 launches got
+17.4-18.2 GiB (leaving out the first, probably inflated one), so 0.82 should give 19.8-20.6 GiB, about
+1.05-1.10M tokens. The pool is shared, so only one full-length request fits at a time. If vLLM refuses to
+start because KV is short, lower the window to the figure it reports: `-o max_model_len=<that number>`.
+
+**Time to first token.** At the ~2,030 tok/s measured at 131K, an uncached 1M prompt takes at least 8
+minutes. Keep the stable part of the prompt at the front so later requests reuse it.
+
+**Check before trusting it:** that the pinned b12x container really applies YaRN. It could start normally and
+still lose text beyond 262K. `tools/niah.py` tests this, after setting `MODEL` and `CORPUS` at the top:
+
+```bash
+python3 tools/niah.py --contexts 131072 300000 500000 900000 --depths 0 50 100
+```
 
 ## Performance
 
