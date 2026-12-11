@@ -151,14 +151,21 @@ Same checkpoint, so nothing new to download. Serves as `qwen3.8-flash-next-1m`. 
 | | 262K recipe | 1M recipe |
 |---|---|---|
 | `max_model_len` | 262,144 | 1,000,000 |
-| `hf_overrides` | none | YaRN, factor 4.0 |
+| `hf_overrides` | none | YaRN, factor 4.0, and `max_position_embeddings` 1,048,576 |
 | `gpu_memory_utilization` | 0.8 | 0.82 |
 | `max_num_seqs` | 8 | 4 |
-| `VLLM_ALLOW_LONG_MAX_MODEL_LEN` | unset | 1 |
+
+**Why `max_position_embeddings` is overridden.** Qwen's card raises the limit with
+`VLLM_ALLOW_LONG_MAX_MODEL_LEN=1` instead. That lifts it for the main model only: vLLM sizes the MTP draft
+head from `max_position_embeddings` (262,144), without scaling it for YaRN. The first launch failed while
+profiling the draft head, with `ValueError: QSA sequence length 1000000 exceeds the configured limit 262144`.
+Setting it to 1,048,576 brings the draft head to 1,000,000 as well. vLLM's config was checked to accept this in
+the pinned image, but the recipe has not served a request yet.
 
 **Don't make it your default endpoint.** vLLM's YaRN is static: the scaling applies at every prompt length,
 and Qwen warns it can hurt shorter texts. If 524,288 tokens is enough, Qwen suggests factor 2.0: copy
-`hf_overrides` from the recipe, change `factor`, and pass it with `-o`, along with `-o max_model_len=524288`.
+`hf_overrides` from the recipe, set `factor` to 2.0 and `max_position_embeddings` to 524288, and pass it with
+`-o`, along with `-o max_model_len=524288`.
 
 **Memory.** One 1,000,000-token window needs about 18.8 GiB of KV at 20,200 B/token. The 0.8 launches got
 17.4-18.2 GiB (leaving out the first, probably inflated one), so 0.82 should give 19.8-20.6 GiB, about

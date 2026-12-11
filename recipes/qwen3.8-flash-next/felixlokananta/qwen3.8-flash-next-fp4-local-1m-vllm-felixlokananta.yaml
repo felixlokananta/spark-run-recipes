@@ -76,13 +76,15 @@ defaults:
   # non-thinking code. See the README.
   speculative_config: '{"method":"mtp","num_speculative_tokens":3}'
   compilation_config: '{"pass_config":{"fuse_act_quant":true}}'
-  # From Qwen's model card. Replaces rope_parameters whole, so the mrope, theta
-  # and partial_rotary fields restate config.json; don't trim them.
-  hf_overrides: '{"text_config":{"rope_parameters":{"rope_type":"yarn","factor":4.0,"original_max_position_embeddings":262144,"mrope_interleaved":true,"mrope_section":[11,11,10],"rope_theta":10000000,"partial_rotary_factor":0.25}}}'
+  # rope_parameters is from Qwen's model card. It replaces the dict whole, so the
+  # mrope, theta and partial_rotary fields restate config.json; don't trim them.
+  # max_position_embeddings is not in Qwen's command but is required: vLLM limits
+  # the MTP draft head to that value (it does not scale it for YaRN), and the
+  # draft head's attention then fails at startup with "QSA sequence length
+  # 1000000 exceeds the configured limit 262144".
+  hf_overrides: '{"text_config":{"max_position_embeddings":1048576,"rope_parameters":{"rope_type":"yarn","factor":4.0,"original_max_position_embeddings":262144,"mrope_interleaved":true,"mrope_section":[11,11,10],"rope_theta":10000000,"partial_rotary_factor":0.25}}}'
 
 env:
-  # max_position_embeddings is 262144; Qwen's 1M command sets this.
-  VLLM_ALLOW_LONG_MAX_MODEL_LEN: "1"
   # Verbatim from NVIDIA's DGX Spark command for this checkpoint, up to the cache paths.
   VLLM_PLE_TABLE_MEMORY: "disk"
   B12X_DISK_BACKEND: "io_uring"
