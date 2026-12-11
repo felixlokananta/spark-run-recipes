@@ -25,8 +25,8 @@ recipes/{model}/{user}/{model}-{quant}-{runtime}-{user}.yaml
   125B/6B-active hybrid-attention MoE VLM with MTP, NVIDIA FP4-Local, 262K context. Single
   node, with the n-gram table read from NVMe. vLLM (b12x container).
 - [`qwen3.8-flash-next-uncensored`](recipes/qwen3.8-flash-next-uncensored/felixlokananta/) —
-  two abliterated builds (lesj0610, DevelopingDad) of NVIDIA's Qwen3.8-Flash-Next FP4-Local, same
-  format and flags as the stock recipe. Refusal check in `tools/refusal_eval.py`. vLLM (b12x container).
+  two abliterated builds of NVIDIA's Qwen3.8-Flash-Next FP4-Local, same format and flags as the
+  stock recipe: lesj0610 (recommended) and DevelopingDad (still dodges most harmful prompts). Refusal check in `tools/refusal_eval.py`. vLLM (b12x container).
 - [`inkling-small`](recipes/inkling-small/felixlokananta/) — Thinking Machines
   Inkling-Small, 276B/12B-active multimodal MoE (text, image, audio), NVFP4, at 262K
   and 1M context. **Two nodes minimum** — the only cluster-only recipe here. vLLM.

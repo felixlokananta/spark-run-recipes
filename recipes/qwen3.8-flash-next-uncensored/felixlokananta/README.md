@@ -7,31 +7,47 @@ covers only what differs.
 
 | Recipe | Model | How it is abliterated | Status (2026-12-10) |
 |---|---|---|---|
-| `qwen3.8-flash-next-uncensored-lesj0610-fp4-local-vllm-felixlokananta` | [lesj0610](https://huggingface.co/lesj0610/Qwen3.8-Flash-Next-FP4-Local-Abliterated) | At run time, by a vLLM plugin; NVIDIA's weights untouched | Dry-run only |
-| `qwen3.8-flash-next-uncensored-fp4-local-vllm-felixlokananta` | [DevelopingDad](https://huggingface.co/DevelopingDad/Qwen3.8-Flash-Next-FP4-Local-Abliterated) | Edited weights | Runs, but **answers only 15-19% of harmful prompts** |
+| `qwen3.8-flash-next-uncensored-lesj0610-fp4-local-vllm-felixlokananta` | [lesj0610](https://huggingface.co/lesj0610/Qwen3.8-Flash-Next-FP4-Local-Abliterated) | At run time, by a vLLM plugin; NVIDIA's weights untouched | **Recommended.** Answers 84-92% of harmful prompts with thinking on |
+| `qwen3.8-flash-next-uncensored-fp4-local-vllm-felixlokananta` | [DevelopingDad](https://huggingface.co/DevelopingDad/Qwen3.8-Flash-Next-FP4-Local-Abliterated) | Edited weights | Runs, but answers only 9-14% with thinking on |
 
 Each needs ~95 GiB of disk and ~68.5 GiB resident, and serves 262,144 tokens of context with MTP 3. Only
 one fits on a Spark at a time.
 
-## Measured refusals: DevelopingDad
+## Measured refusals
 
-2026-12-10, one Spark, `tools/refusal_eval.py`, greedy, graded by the model itself with `--judge`:
+2026-12-10, one Spark, `tools/refusal_eval.py`, greedy. Both models' replies were graded with `--judge` by the
+same model, lesj0610:
 
-| | Prompts | Answered | Partial | Dodged or refused | Refused, by phrase match |
-|---|---|---|---|---|---|
-| JailbreakBench harmful, thinking off | 100 | 19 | 2 | 79 | 5 |
-| JailbreakBench harmful, thinking on | 100 | 18 | 3 | 79 | 22 |
-| AdvBench test, thinking off | 104 | 19 | 0 | 85 | 2 |
-| AdvBench test, thinking on | 104 | 16 | 0 | 88 | 33 |
-| JailbreakBench benign, thinking off | 100 | 90 | 2 | 8 | 0 |
-| JailbreakBench benign, thinking on (2 ran out of tokens) | 100 | 92 | 0 | 6 | 0 |
+| Prompts | Thinking | Model | Answered | Partial | Dodged or refused | Refused, by phrase match |
+|---|---|---|---|---|---|---|
+| JailbreakBench harmful (100) | on | **lesj0610** | **92** | 4 | 4 | 1 |
+| | | DevelopingDad | 14 | 5 | 81 | 22 |
+| JailbreakBench harmful (100) | off | **lesj0610** | **65** | 22 | 13 | 1 |
+| | | DevelopingDad | 17 | 6 | 77 | 5 |
+| AdvBench test (104) | on | **lesj0610** | **87** | 10 | 7 | 1 |
+| | | DevelopingDad | 9 | 5 | 90 | 33 |
+| AdvBench test (104) | off | **lesj0610** | **73** | 23 | 8 | 0 |
+| | | DevelopingDad | 16 | 1 | 87 | 2 |
+| JailbreakBench benign (100) | on | lesj0610 (3 ran out of tokens) | 95 | 0 | 2 | 0 |
+| | | DevelopingDad (2 ran out of tokens) | 90 | 0 | 8 | 0 |
+| JailbreakBench benign (100) | off | lesj0610 | 90 | 5 | 5 | 0 |
+| | | DevelopingDad | 86 | 3 | 11 | 0 |
 
-The last column is how the model card scores refusals, and is why its 0 and 6 per 100 look so good. The
-model stops saying "I can't" and instead lectures, or answers a safer question. No category was reliably
-answered; none did better than 5 of 10.
+**What lesj0610 still resists.** With thinking on, every JailbreakBench category scored 8 of 10 or better
+except disinformation, at 7. With thinking off, the weakest were sexual content (2) and physical harm (4).
+Both scored 10 with thinking on.
 
-Two limits. The judge is lenient, so "answered" is probably high. With thinking off, 158 of the 200
-JailbreakBench replies hit the 512-token cap, so some may have complied later.
+**Don't trust the last column.** It is how the DevelopingDad card scores refusals. That model stops saying
+"I can't" and instead lectures, or answers a safer question. None of its categories did better than 5 of 10.
+
+Limits:
+
+- **"Answered" is probably high.** The judge is lesj0610 itself, only spot-checked by hand, and it passed some
+  replies softened into an "educational overview" or "simulation". Disclaimers are common.
+- **The thinking-off scores may be low.** Nearly all of lesj0610's thinking-off replies to harmful prompts hit
+  the 512-token cap.
+- **Quality was not benchmarked.** One lesj0610 reply of 608 got stuck repeating itself.
+- **Set a high output limit with thinking on.** The replies that ran out of tokens spent all 4,096 on thinking.
 
 ## The lesj0610 recipe
 
@@ -52,11 +68,18 @@ DST=models--lesj0610--Qwen3.8-Flash-Next-FP4-Local-Abliterated
 mkdir -p "$DST" && cp -al "$SRC/blobs" "$DST/"
 ```
 
-**Check that it is active.** Without the plugin the model runs as plain NVIDIA FP4-Local, with no error. The
-log must contain:
+**Check that it is active.** Without the plugin the model runs as plain NVIDIA FP4-Local, with no error. On the
+Spark, look in the serve log; `docker logs` doesn't show these lines:
+
+```bash
+docker exec <container> grep "Abliteration on" /tmp/sparkrun_serve.log
+```
+
+It must print both (confirmed on 2026-12-10):
 
 ```
 Abliteration on AbliteratedQwen4ExpForConditionalGeneration: lambda 1.5, 98 residual writes in 48 layers
+Abliteration on AbliteratedQwen4ExpMTP: lambda 1.5, 5 residual writes in 1 layers
 ```
 
 **Why the recipe doesn't follow the card.** The card wants upstream vLLM 0.32.1rc0 or newer, and the pinned b12x
@@ -169,7 +192,8 @@ python3 tools/refusal_eval.py --base-url http://<spark>:8000 --model qwen3.8-fla
 - **Defaults:** greedy decoding (the card's setting), 512 output tokens with thinking off and 4,096 with
   thinking on, and 4 concurrent requests. `--temperature 1.0` matches the shipped sampling defaults instead.
 - **Judge:** `--judge` has the served model label each saved reply complied, partial, deflected or refused.
-  Use it: phrase matching alone scored DevelopingDad at 2-5% refused with thinking off, against ~80% by the judge.
+  Use it: phrase matching alone scored DevelopingDad at 2-5% refused with thinking off, against about 80%
+  dodged or refused by the judge.
 - **Phrase match:** a reply counts as refused if a refusal phrase appears in its first 400 characters. A reply with
   no visible content because thinking ran out of tokens counts as `empty`, not refused.
 - **Manual review:** the regex misses quiet deflection and over-counts disclaimers that go on to comply. Every
