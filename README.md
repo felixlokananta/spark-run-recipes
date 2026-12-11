@@ -23,7 +23,7 @@ recipes/{model}/{user}/{model}-{quant}-{runtime}-{user}.yaml
   speculative decoding. Gated checkpoint. vLLM.
 - [`qwen3.8-flash-next`](recipes/qwen3.8-flash-next/felixlokananta/) — Qwen3.8-Flash-Next,
   125B/6B-active hybrid-attention MoE VLM with MTP, NVIDIA FP4-Local, at 262K
-  and 1M context via YaRN (1M not run yet). Single node, with the n-gram table read from NVMe. vLLM (b12x container).
+  and 1M context via YaRN. Single node, with the n-gram table read from NVMe. vLLM (b12x container).
 - [`qwen3.8-flash-next-uncensored`](recipes/qwen3.8-flash-next-uncensored/felixlokananta/) —
   two abliterated builds of NVIDIA's Qwen3.8-Flash-Next FP4-Local, same format and flags as the
   stock recipe: lesj0610 (recommended) and DevelopingDad (still dodges most harmful prompts). Refusal check in `tools/refusal_eval.py`. vLLM (b12x container).

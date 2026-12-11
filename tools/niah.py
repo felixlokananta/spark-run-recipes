@@ -21,10 +21,22 @@ CODES = ["7391-KESTREL-42", "5628-OBSIDIAN-17", "9043-MARLIN-88", "2175-FULCRUM-
          "9137-SEXTANT-13", "4850-TALLOW-69", "6293-WICKER-24", "8716-GANTRY-57",
          "1462-SORREL-81", "3079-KEYSTONE-45", "5534-MERIDIAN-90", "7168-ASHLAR-32"]
 
-NEEDLE = ("\n\nImportant administrative note: the secret access code for the "
-          "Vestibule Archive is {code}. Do not lose it.\n\n")
-QUESTION = ("\n\nQuestion: What is the secret access code for the Vestibule "
-            "Archive? Reply with only the code and nothing else.")
+# (needle, question) pairs. "admin" reads like a planted instruction, and newer
+# models may refuse it as a prompt injection even after finding it. "story"
+# writes the fact into the Sherlock Holmes corpus, so it measures recall alone.
+NEEDLES = {
+    "admin": (
+        "\n\nImportant administrative note: the secret access code for the "
+        "Vestibule Archive is {code}. Do not lose it.\n\n",
+        "\n\nQuestion: What is the secret access code for the Vestibule "
+        "Archive? Reply with only the code and nothing else."),
+    "story": (
+        "\n\nWhen at last the cab drew up at our door in Baker Street, Holmes "
+        "glanced at the plate upon its side. \"Number {code},\" said he. "
+        "\"Remember it, Watson; we may have need of that driver again.\"\n\n",
+        "\n\nQuestion: In the text above, what number did Holmes read on the "
+        "plate of the cab that drew up at Baker Street? Reply with only the number."),
+}
 
 
 def post(path, payload, timeout=1800):
@@ -42,10 +54,14 @@ def main():
     ap.add_argument("--depths", type=int, nargs="+", default=[0, 25, 50, 75, 100])
     ap.add_argument("--corpus", default=CORPUS)
     ap.add_argument("--out", default="niah-results.json")
+    ap.add_argument("--needle", choices=sorted(NEEDLES), default="admin")
+    ap.add_argument("--model", default=MODEL, help="served model name")
     args = ap.parse_args()
+    model = args.model
+    needle, question = NEEDLES[args.needle]
 
     text = open(args.corpus, encoding="utf-8", errors="ignore").read()
-    ids = post("/tokenize", {"model": MODEL, "prompt": text})["tokens"]
+    ids = post("/tokenize", {"model": model, "prompt": text})["tokens"]
     print(f"corpus: {len(ids):,} tokens", flush=True)
 
     need = max(args.contexts)
@@ -61,14 +77,14 @@ def main():
             code = CODES[cell % len(CODES)]
             cell += 1
             cut = int(len(ids[:ctx]) * depth / 100)
-            head = post("/detokenize", {"model": MODEL, "tokens": ids[:cut]})["prompt"]
-            tail = post("/detokenize", {"model": MODEL, "tokens": ids[cut:ctx]})["prompt"]
-            body = head + NEEDLE.format(code=code) + tail + QUESTION
-            real = len(post("/tokenize", {"model": MODEL, "prompt": body})["tokens"])
+            head = post("/detokenize", {"model": model, "tokens": ids[:cut]})["prompt"]
+            tail = post("/detokenize", {"model": model, "tokens": ids[cut:ctx]})["prompt"]
+            body = head + needle.format(code=code) + tail + question
+            real = len(post("/tokenize", {"model": model, "prompt": body})["tokens"])
 
             t0 = time.time()
             r = post("/v1/chat/completions", {
-                "model": MODEL,
+                "model": model,
                 "messages": [
                     {"role": "system", "content":
                      "Answer using only information found in the document provided."},

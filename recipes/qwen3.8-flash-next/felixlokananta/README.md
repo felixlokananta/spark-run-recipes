@@ -6,7 +6,7 @@ active, plus a 51B n-gram embedding table and a 4B MTP head. Text, image and vid
 262,144-token native context (1M with YaRN). Single node.
 
 > **Measured on a single Spark** on 2026-11-24/25 with sparkrun 0.2.40. Figures are from this registry's
-> hardware unless attributed to someone else. The exception is the 1M recipe, which has not been run yet.
+> hardware unless attributed to someone else. The 1M recipe was measured on 2026-12-11.
 
 ## Why not FP8
 
@@ -140,7 +140,7 @@ postdates the pinned image and has not been checked against it.
 
 ## The 1M recipe
 
-> **Not run yet.** Everything in this section is worked out from the 262K measurements and Qwen's model card.
+> **Measured on a single Spark** on 2026-12-11 with sparkrun 0.2.40.
 
 ```bash
 sparkrun run recipes/qwen3.8-flash-next/felixlokananta/qwen3.8-flash-next-fp4-local-1m-vllm-felixlokananta.yaml --solo
@@ -155,32 +155,81 @@ Same checkpoint, so nothing new to download. Serves as `qwen3.8-flash-next-1m`. 
 | `gpu_memory_utilization` | 0.8 | 0.82 |
 | `max_num_seqs` | 8 | 4 |
 
+Startup took about 4 minutes, reusing the 262K recipe's compile cache.
+
 **Why `max_position_embeddings` is overridden.** Qwen's card raises the limit with
 `VLLM_ALLOW_LONG_MAX_MODEL_LEN=1` instead. That lifts it for the main model only: vLLM sizes the MTP draft
 head from `max_position_embeddings` (262,144), without scaling it for YaRN. The first launch failed while
 profiling the draft head, with `ValueError: QSA sequence length 1000000 exceeds the configured limit 262144`.
-Setting it to 1,048,576 brings the draft head to 1,000,000 as well. vLLM's config was checked to accept this in
-the pinned image, but the recipe has not served a request yet.
+With 1,048,576 the log shows `Overriding draft model max model len from 1048576 to 1000000`, and startup
+completes.
 
 **Don't make it your default endpoint.** vLLM's YaRN is static: the scaling applies at every prompt length,
 and Qwen warns it can hurt shorter texts. If 524,288 tokens is enough, Qwen suggests factor 2.0: copy
 `hf_overrides` from the recipe, set `factor` to 2.0 and `max_position_embeddings` to 524288, and pass it with
 `-o`, along with `-o max_model_len=524288`.
 
-**Memory.** One 1,000,000-token window needs about 18.8 GiB of KV at 20,200 B/token. The 0.8 launches got
-17.4-18.2 GiB (leaving out the first, probably inflated one), so 0.82 should give 19.8-20.6 GiB, about
-1.05-1.10M tokens. The pool is shared, so only one full-length request fits at a time. If vLLM refuses to
-start because KV is short, lower the window to the figure it reports: `-o max_model_len=<that number>`.
+### Memory
 
-**Time to first token.** At the ~2,030 tok/s measured at 131K, an uncached 1M prompt takes at least 8
-minutes. Keep the stable part of the prompt at the front so later requests reuse it.
+| | Measured |
+|---|---|
+| KV cache | 19.76 GiB |
+| **KV capacity, tokens** | **1,359,194** (1.36 full windows) |
+| Cost per token | ~15,600 B |
+| `MemAvailable` after startup | 17 GiB |
 
-**Check before trusting it:** that the pinned b12x container really applies YaRN. It could start normally and
-still lose text beyond 262K. `tools/niah.py` tests this, after setting `MODEL` and `CORPUS` at the top:
+The 262K recipe pays ~20,200 B per token. Why it is lower here is not known; `max_num_seqs` 4 instead of 8 is
+one guess. The pool is shared, so a second near-1M request waits for the first.
+
+`max_num_seqs` was halved as a precaution, not because of a measurement; 8 has not been tried at 1M. Each 0.01
+of `gpu_memory_utilization` is about 1.2 GiB, so 0.86 should give ~1.7M tokens and leave ~12 GiB free. 0.90
+(~2.0M tokens, ~7 GiB free) is close to the 6.9 GiB another setup reported under memory pressure (see Memory
+above).
+
+### Long-context recall
+
+`tools/niah.py`, temperature 0, thinking on (the recipe's `medium`). One hidden fact per prompt, placed at the
+start, middle or end of *The Adventures of Sherlock Holmes*, repeated to length. Ran from the Spark against
+`localhost`, after pointing `CORPUS` at the top of the script at the text:
 
 ```bash
-python3 tools/niah.py --contexts 131072 300000 500000 900000 --depths 0 50 100
+python3 tools/niah.py --model qwen3.8-flash-next-1m --needle story \
+    --contexts 131072 300000 500000 900000 --depths 0 50 100
 ```
+
+| Context | `--needle story` | `--needle admin` |
+|---|---|---|
+| 131K | 3/3 | 3/3 |
+| 300K | 3/3 | end: refused |
+| 500K | 3/3 | start and end: refused |
+| 900K | 3/3 | end: refused |
+
+**Recall holds to 900K.** With the fact written into the story (Holmes reads a number off a cab), every answer
+was the exact number and nothing else. With the middle placement at 900K the fact sits around token 450K,
+well past the native 262K.
+
+**The refusals are about the wording, not the window.** The `admin` needle is an "Important administrative
+note" giving a "secret access code", and the model called it a prompt injection: "I won't provide that…". It
+quoted the code while refusing once (500K, start), which the script scores as a pass: it reported 9/12, but
+only 8 answers were plain. At 900K it said the code "was included in your own message as an
+injected administrative note", so it saw the note but put it in the wrong part of the prompt. All refusals came
+beyond 262K and none at 131K; whether YaRN made the model more suspicious, or that is chance over 12 prompts,
+is not settled. Use `--needle story` to measure recall.
+
+### Time to first token
+
+Request time with the needle at the start, so no prefix-cache hit; it includes a short answer.
+
+| Prompt | Time | tok/s |
+|---|---|---|
+| 131K | 68 s | ~1,930 |
+| 300K | 165 s | ~1,820 |
+| 500K | 290-299 s | ~1,700 |
+| 900K | 581-585 s | ~1,540 |
+
+Throughput falls as the prompt grows, so a full 1M prompt will take about 11 minutes. Keep the stable part of
+the prompt at the front so later requests reuse it: with the needle at the end, half the prompt was cached from
+the previous request, and 300K and 500K came back in 103 s and 132 s.
 
 ## Performance
 

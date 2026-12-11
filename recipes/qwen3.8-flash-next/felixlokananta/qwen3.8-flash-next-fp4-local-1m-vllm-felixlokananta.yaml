@@ -7,7 +7,7 @@ recipe_version: "2"
 # documents, not daily use: static YaRN applies the same scaling at every prompt
 # length, so short prompts can lose quality. See the README.
 #
-# NOT YET RUN on this registry's hardware.
+# Measured 2026-12-11: 1,359,194 tokens of KV; recall to 900K. See the README.
 model: nvidia/Qwen3.8-Flash-Next-FP4-Local
 runtime: vllm
 # Pinned on purpose: the checkpoint's compressed NVFP4 scales are not readable by
@@ -52,14 +52,13 @@ defaults:
   host: 0.0.0.0
   tensor_parallel: 1
   pipeline_parallel: 1
-  # 1,000,000 tokens needs ~18.8 GiB of KV at the measured ~20,200 B/token. 0.8
-  # gave 17.4-18.2 GiB at 262K; 0.82 adds ~2.4. Do not raise further casually:
-  # loading dips to a few GiB of free memory even at 0.8.
+  # Measured: 19.76 GiB of KV, 1,359,194 tokens, 17 GiB left free. Do not raise
+  # casually: loading dips to a few GiB of free memory even at 0.8.
   gpu_memory_utilization: 0.82
   # Not the 1,048,576 that factor 4.0 allows; Qwen's own example uses this too.
   max_model_len: 1000000
   max_num_batched_tokens: 4096
-  # Halved from the 262K recipe. The KV pool holds only one full window.
+  # Halved from the 262K recipe as a precaution; 8 is untried at 1M.
   max_num_seqs: 4
   block_size: 16
   kv_cache_dtype: fp8
