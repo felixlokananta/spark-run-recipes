@@ -26,7 +26,7 @@ recipes/{model}/{user}/{model}-{quant}-{runtime}-{user}.yaml
   and 1M context via YaRN. Single node, with the n-gram table read from NVMe. vLLM (b12x container).
 - [`qwen3.8-flash-next-uncensored`](recipes/qwen3.8-flash-next-uncensored/felixlokananta/) —
   two abliterated builds of NVIDIA's Qwen3.8-Flash-Next FP4-Local, same format and flags as the
-  stock recipe: lesj0610 (recommended, also at 1M context, not run yet) and DevelopingDad (still dodges most harmful prompts). Refusal check in `tools/refusal_eval.py`. vLLM (b12x container).
+  stock recipe: lesj0610 (recommended, also at 1M context) and DevelopingDad (still dodges most harmful prompts). Refusal check in `tools/refusal_eval.py`. vLLM (b12x container).
 - [`inkling-small`](recipes/inkling-small/felixlokananta/) — Thinking Machines
   Inkling-Small, 276B/12B-active multimodal MoE (text, image, audio), NVFP4, at 262K
   and 1M context. **Two nodes minimum** — the only cluster-only recipe here. vLLM.

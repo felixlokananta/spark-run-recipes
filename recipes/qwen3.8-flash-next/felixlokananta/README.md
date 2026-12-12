@@ -153,7 +153,7 @@ Same checkpoint, so nothing new to download. Serves as `qwen3.8-flash-next-1m`. 
 | `max_model_len` | 262,144 | 1,000,000 |
 | `hf_overrides` | none | YaRN, factor 4.0, and `max_position_embeddings` 1,048,576 |
 | `gpu_memory_utilization` | 0.8 | 0.82 |
-| `max_num_seqs` | 8 | 4 |
+| `max_num_seqs` | 8 | 8 |
 
 Startup took about 4 minutes, reusing the 262K recipe's compile cache.
 
@@ -178,10 +178,14 @@ and Qwen warns it can hurt shorter texts. If 524,288 tokens is enough, Qwen sugg
 | Cost per token | ~15,600 B |
 | `MemAvailable` after startup | 17 GiB |
 
-The 262K recipe pays ~20,200 B per token. Why it is lower here is not known; `max_num_seqs` 4 instead of 8 is
-one guess. The pool is shared, so a second near-1M request waits for the first.
+This launch ran with `max_num_seqs` 4. The recipe now uses 8: the lesj0610 1M recipe, same weights and flags,
+started at 8 with 18.7 GiB of KV, 1,286,223 tokens (1.29 windows), and 18 GiB of `MemAvailable`. Going from 4
+to 8 cost ~1 GiB of KV, taken from inside vLLM's budget, and free memory did not drop.
 
-`max_num_seqs` was halved as a precaution, not because of a measurement; 8 has not been tried at 1M. Each 0.01
+The 262K recipe pays ~20,200 B per token. Why it is lower here is not known; it is not `max_num_seqs`, which
+gave the same ~15,600 B at 4 and 8. The pool is shared, so a second near-1M request waits for the first.
+
+Each 0.01
 of `gpu_memory_utilization` is about 1.2 GiB, so 0.86 should give ~1.7M tokens and leave ~12 GiB free. 0.90
 (~2.0M tokens, ~7 GiB free) is close to the 6.9 GiB another setup reported under memory pressure (see Memory
 above).

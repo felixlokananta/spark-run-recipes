@@ -4,10 +4,10 @@ recipe_version: "2"
 #
 # The lesj0610 recipe plus the stock 1M recipe's changes: window, YaRN override
 # (with max_position_embeddings, which the MTP draft head needs) and 0.82
-# memory. Unlike the stock 1M recipe, it keeps 8 sequences. For long documents, not daily use. See the stock README's
+# memory. Both keep 8 sequences. For long documents, not daily use. See the stock README's
 # "The 1M recipe".
 #
-# NOT YET RUN on this registry's hardware.
+# Measured 2026-12-11: 1,286,223 tokens of KV; recall to 900K. See the README.
 #
 # The weights ARE NVIDIA's: all 21 shards are byte-identical. config.json carries
 # an abliteration_config block (a refusal direction, lambda 1.5) which a vLLM
@@ -56,10 +56,9 @@ defaults:
   gpu_memory_utilization: 0.82
   max_model_len: 1000000
   max_num_batched_tokens: 4096
-  # Kept at the 262K recipe's 8; the stock 1M recipe uses 4, as a precaution.
-  # Untried at 1M. vLLM sizes KV inside the 0.82 budget either way, so 8 shares
-  # the same pool among more requests; a second near-1M request still waits. If
-  # free memory after startup is well under the stock 1M's 17 GiB, go back to 4.
+  # Same as the 262K recipe. vLLM sizes KV inside the 0.82 budget either way, so
+  # 8 shares the same pool among more requests; a second near-1M request still
+  # waits.
   max_num_seqs: 8
   block_size: 16
   kv_cache_dtype: fp8

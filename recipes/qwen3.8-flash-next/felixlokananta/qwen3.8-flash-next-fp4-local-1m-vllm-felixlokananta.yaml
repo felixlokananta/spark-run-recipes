@@ -52,14 +52,16 @@ defaults:
   host: 0.0.0.0
   tensor_parallel: 1
   pipeline_parallel: 1
-  # Measured: 19.76 GiB of KV, 1,359,194 tokens, 17 GiB left free. Do not raise
+  # Measured at 4 sequences: 19.76 GiB of KV, 1,359,194 tokens, 17 GiB left free.
+  # Expect ~18.7 GiB and ~1.29M tokens at 8. Do not raise
   # casually: loading dips to a few GiB of free memory even at 0.8.
   gpu_memory_utilization: 0.82
   # Not the 1,048,576 that factor 4.0 allows; Qwen's own example uses this too.
   max_model_len: 1000000
   max_num_batched_tokens: 4096
-  # Halved from the 262K recipe as a precaution; 8 is untried at 1M.
-  max_num_seqs: 4
+  # Same as the 262K recipe. At 1M, 8 instead of 4 cost ~1 GiB of KV (~73K
+  # tokens) and left free memory unchanged (lesj0610 1M recipe, 2026-12-11).
+  max_num_seqs: 8
   block_size: 16
   kv_cache_dtype: fp8
   load_format: b12x
